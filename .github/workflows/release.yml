@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version tag to build (e.g., v2.0.0)'
+        description: 'Version tag to build (e.g., v2.2.0)'
         required: false
-        default: 'v2.0.0'
+        default: 'v2.2.0'
 
 permissions:
   contents: write
@@ -160,7 +160,7 @@ jobs:
           python3 - << 'EOF'
           import datetime, os, re, subprocess
 
-          tag = os.environ.get("GITHUB_REF_NAME", "v2.0.0")
+          tag = os.environ.get("GITHUB_REF_NAME", "v2.2.0")
           today = datetime.date.today().isoformat()
           changelog_path = "CHANGELOG.md"
 
@@ -171,15 +171,30 @@ jobs:
               rf"^## \[{re.escape(tag)}\].*?(?=^## \[|\Z)",
               re.MULTILINE | re.DOTALL,
           )
+          unreleased_pattern = re.compile(
+              r"^## \[Unreleased\]\s*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
           match = pattern.search(content)
+          unreleased_match = unreleased_pattern.search(content)
 
           if match:
               release_notes = match.group(0).strip() + "\n"
+          elif unreleased_match and unreleased_match.group(1).strip():
+              release_notes = f"## [{tag}] - {today}\n\n" + unreleased_match.group(1).strip() + "\n"
           else:
-              tags_out = subprocess.check_output(
-                  ["git", "tag", "--sort=-v:refname"], text=True
-              ).splitlines()
-              prev_tag = next((t for t in tags_out if t != tag and t.startswith("v")), "")
+              prev_tag = ""
+              try:
+                  prev_tag = subprocess.check_output(
+                      ["git", "describe", "--tags", "--abbrev=0", "HEAD^"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  ).strip()
+              except subprocess.CalledProcessError:
+                  tags_out = subprocess.check_output(
+                      ["git", "tag", "--sort=-creatordate"], text=True
+                  ).splitlines()
+                  prev_tag = next((t for t in tags_out if t != tag and t.startswith("v")), "")
               rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
               commits = subprocess.check_output(
                   ["git", "log", rev_range, "--no-merges", "--pretty=format:%s (%h)"],

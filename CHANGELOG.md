@@ -5,15 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and uses explicit Prometheus release classification tags (`[CHANGE]`, `[FEATURE]`, `[ENHANCEMENT]`, `[PERF]`, `[BUGFIX]`).
 
-## [Unreleased]
-
-### Added
-
-- **`[FEATURE]` Global and per-device custom port support (`defaults.port` and `devices[].port`)**: Supports non-standard AirOS HTTP `Server Port` (e.g. `8080`), custom HTTPS `Secure Server Port` (e.g. `8443`), mixed inventories overriding global `defaults.port` back to `80`/`443` per device, and multiple NAT port-forwarded radios behind a single IP while keeping the Prometheus `ip` label clean. Updated configuration validator, `SIGHUP` token/store reload, `/probe` target resolution, and CLI connectivity diagnostics.
+## [v2.2.0] - 2026-12-15
 
 ### Security
 
-- **`[SECURITY]` Go toolchain 1.27.4 → 1.27.5**: Fixes GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7038, GO-2026-7039, and GO-2026-7037 across `net/http`, `encoding/json`, and `mime/multipart` reported by `govulncheck`. Updated `go.mod`, `Dockerfile` builder image (`golang:1.27.5-bookworm`), CI workflows, and documentation.
+- **`[SECURITY]` Go toolchain 1.27.4 → 1.27.5**: Fixes `GO-2026-7052`, `GO-2026-7051`, `GO-2026-7049`, `GO-2026-7038`, `GO-2026-7039`, and `GO-2026-7037` across `net/http`, `encoding/json`, and `mime/multipart` reported by `govulncheck`. Updated `go.mod`, `Dockerfile` builder image (`golang:1.27.5-bookworm`), CI workflows, issue templates, and documentation.
+
+### Added
+
+- **`[FEATURE]` Global and per-device custom port support (`defaults.port` and `devices[].port`)**: Supports non-standard AirOS HTTP `Server Port` (e.g. `8080`), custom HTTPS `Secure Server Port` (e.g. `8443`), mixed fleet inventories overriding global `defaults.port` back to standard `80`/`443` per device (or switching `ssl` schemes safely), and multiple NAT port-forwarded radios behind a single IP (`(ip, port)` endpoint uniqueness) while keeping Prometheus `ip` / `ap_ip` labels pure.
+- **`[FEATURE]` Custom port integration across `/probe`, `secrets.yaml`, `SIGHUP`, and CLI diagnostics**:
+  - `/probe` resolves targets by device `name`, `ip`, or `ip:port` and matches `host:port` requests against CIDR rules in `probe_allowed_targets`.
+  - External `secrets.yaml` (`credentials_file`) supports per-device credential lookup by `name`, `ip:port`, or `ip`.
+  - `SIGHUP` hot reload (`ubnt-exporter reload`) tracks devices by `(name, ip)` identity, cleanly purges removed or re-labeled multi-port NAT devices, and invalidates cached `X-Auth-Token` sessions whenever `port`, `ssl`, or credentials change.
+  - CLI target filtering (`-t` / `--target`) and `ubnt-exporter test connectivity` dial and inspect the effective custom TCP/TLS port.
+
+### Changed
+
+- **`[ENHANCEMENT]` Illustrated AirOS port/SSL alignment guide & streamlined `README.md`**: Added framed AirOS 8 **Web Server** configuration cards (`docs/images/`) and detailed operational scenarios (`SECURE SERVER PORT` HTTPS vs. `SERVER PORT` plain HTTP, mixed inheritance, NAT port-forwarding, and TLS-on-HTTP timeout troubleshooting) across `README.md`, `docs/configuration.md`, `docs/diagnostics.md`, and `examples/config.yaml.example`. Reorganized `README.md` into a concise, direct layout linking straight to `examples/` and `docs/`.
+- **`[CHANGE]` Release changelog automation & build context optimization**: Updated `softprops/action-gh-release` to `v3.0.5`, improved `.github/workflows/release.yml` changelog extraction (supporting `[vX.Y.Z]`, `[Unreleased]` fallback, and commit-graph ancestor resolution), and excluded `docs/` from `.dockerignore`.
+
+## [v2.1.0] - 2026-11-23
+
+### Changed
+
+- **`[CHANGE]` Distroless runtime base image & CI dependency updates**: Updated `gcr.io/distroless/static-debian13` multi-arch digest to `sha256:4c2cd1dee442...`, `actions/setup-go` to `v7.1.0`, `aquasecurity/trivy-action` to `v0.36.0`, `actions/upload-artifact` to `v7.0.2`, `actions/download-artifact` to `v8.0.2`, and `softprops/action-gh-release` to `v3.0.4`.
 
 ## [v2.0.0] - 2026-11-11
 

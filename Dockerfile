@@ -1,4 +1,4 @@
-ARG APP_VERSION=2.0.0
+ARG APP_VERSION=2.2.0
 
 FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS builder
 
@@ -36,7 +36,7 @@ RUN mkdir -p /rootfs/app/logs /rootfs/conf
 # Pinned by multi-arch index digest; Dependabot (docker ecosystem) keeps it current.
 FROM gcr.io/distroless/static-debian13@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a AS runner
 
-ARG APP_VERSION=2.0.0
+ARG APP_VERSION=2.2.0
 
 LABEL org.opencontainers.image.title="ubnt-exporter" \
       org.opencontainers.image.description="Prometheus exporter for Ubiquiti AirMAX (M/AC), LTU, and AirFiber devices" \
