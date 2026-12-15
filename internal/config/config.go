@@ -79,6 +79,7 @@ type DefaultsConfig struct {
 	Password        string            `yaml:"password,omitempty"`
 	CredentialsFile string            `yaml:"credentials_file,omitempty"`
 	SSL             bool              `yaml:"ssl,omitempty"`
+	Port            *int              `yaml:"port,omitempty"`
 	Labels          map[string]string `yaml:"labels,omitempty"`
 }
 
@@ -86,11 +87,39 @@ type DefaultsConfig struct {
 type DeviceConfig struct {
 	Name              string            `yaml:"name"`
 	IP                string            `yaml:"ip"`
+	Port              *int              `yaml:"port,omitempty"`
 	Username          string            `yaml:"username,omitempty"`
 	Password          string            `yaml:"password,omitempty"`
 	SSL               *bool             `yaml:"ssl,omitempty"`
 	Labels            map[string]string `yaml:"labels,omitempty"`
 	EnabledCollectors map[string]bool   `yaml:"enabled_collectors,omitempty"`
+}
+
+// IntPtr returns a pointer to the provided integer value, useful when constructing Port fields.
+func IntPtr(v int) *int {
+	return &v
+}
+
+// ResolveDeviceEndpoint determines the effective SSL toggle and TCP port for a device,
+// combining device-level overrides with global defaults and standard HTTP/HTTPS fallback ports.
+// When a device overrides ssl to a different scheme than defaults.ssl without setting its own
+// port, the standard port for the overridden scheme (80 or 443) is used instead of defaults.port.
+func ResolveDeviceEndpoint(dev DeviceConfig, defaults DefaultsConfig) (bool, int) {
+	useSSL := defaults.SSL
+	if dev.SSL != nil {
+		useSSL = *dev.SSL
+	}
+
+	if dev.Port != nil {
+		return useSSL, *dev.Port
+	}
+	if defaults.Port != nil && useSSL == defaults.SSL {
+		return useSSL, *defaults.Port
+	}
+	if useSSL {
+		return true, 443
+	}
+	return false, 80
 }
 
 // InventoryConfig defines device inventory and global options.
@@ -273,9 +302,14 @@ func LoadInventoryConfig(filename string) (*InventoryConfig, error) {
 		if len(secrets.Devices) > 0 {
 			for i := range inv.Devices {
 				dev := &inv.Devices[i]
+				trimmedIP := strings.TrimSpace(dev.IP)
+				_, effPort := ResolveDeviceEndpoint(*dev, inv.Defaults)
 				devSecret, ok := secrets.Devices[dev.Name]
+				if !ok && effPort > 0 && trimmedIP != "" {
+					devSecret, ok = secrets.Devices[net.JoinHostPort(trimmedIP, strconv.Itoa(effPort))]
+				}
 				if !ok {
-					devSecret, ok = secrets.Devices[dev.IP]
+					devSecret, ok = secrets.Devices[trimmedIP]
 				}
 				if ok {
 					if dev.Username == "" && devSecret.Username != "" {
@@ -556,7 +590,14 @@ func ValidateConfig(sys *SystemConfig, inv *InventoryConfig) []string {
 				errs = append(errs, fmt.Sprintf("invalid CIDR in server.probe_allowed_targets: %q", entry))
 			}
 		} else if net.ParseIP(entry) == nil && !isValidHostname(entry) {
-			errs = append(errs, fmt.Sprintf("invalid IP or hostname in server.probe_allowed_targets: %q", entry))
+			if h, pStr, splitErr := net.SplitHostPort(entry); splitErr == nil && h != "" {
+				p, pErr := strconv.Atoi(pStr)
+				if pErr != nil || p < 1 || p > 65535 || (net.ParseIP(h) == nil && !isValidHostname(h)) {
+					errs = append(errs, fmt.Sprintf("invalid IP or hostname in server.probe_allowed_targets: %q", entry))
+				}
+			} else {
+				errs = append(errs, fmt.Sprintf("invalid IP or hostname in server.probe_allowed_targets: %q", entry))
+			}
 		}
 	}
 
@@ -649,6 +690,10 @@ func ValidateConfig(sys *SystemConfig, inv *InventoryConfig) []string {
 		}
 	}
 
+	if inv.Defaults.Port != nil && (*inv.Defaults.Port < 1 || *inv.Defaults.Port > 65535) {
+		errs = append(errs, fmt.Sprintf("invalid defaults.port: %d (must be 1-65535)", *inv.Defaults.Port))
+	}
+
 	for k := range inv.Defaults.Labels {
 		lowerK := strings.ToLower(strings.TrimSpace(k))
 		if lowerK == "name" || lowerK == "ip" {
@@ -658,8 +703,8 @@ func ValidateConfig(sys *SystemConfig, inv *InventoryConfig) []string {
 		}
 	}
 
-	seenIPs := make(map[string]string)   // normalized IP -> dev.Name
-	seenNames := make(map[string]string) // name -> dev.IP
+	seenEndpoints := make(map[string]string) // canonical ip:port -> dev.Name
+	seenNames := make(map[string]string)     // name -> dev.IP
 
 	for idx, dev := range inv.Devices {
 		name := strings.TrimSpace(dev.Name)
@@ -673,14 +718,29 @@ func ValidateConfig(sys *SystemConfig, inv *InventoryConfig) []string {
 			}
 		}
 
+		portValid := true
+		if dev.Port != nil && (*dev.Port < 1 || *dev.Port > 65535) {
+			errs = append(errs, fmt.Sprintf("device '%s' has invalid port: %d (must be 1-65535)", dev.Name, *dev.Port))
+			portValid = false
+		}
+
 		ipStr := strings.TrimSpace(dev.IP)
 		if !ValidateIP(ipStr) {
-			errs = append(errs, fmt.Sprintf("device '%s' has invalid IP: %s", dev.Name, dev.IP))
-		} else {
-			if existingName, exists := seenIPs[ipStr]; exists {
-				errs = append(errs, fmt.Sprintf("duplicate device IP %q detected (used by '%s' and '%s')", ipStr, existingName, dev.Name))
+			if h, pStr, splitErr := net.SplitHostPort(ipStr); splitErr == nil && ValidateIP(h) {
+				errs = append(errs, fmt.Sprintf("device '%s' has invalid IP: %s (specify 'ip: %q' and 'port: %s' as separate fields)", dev.Name, dev.IP, h, pStr))
 			} else {
-				seenIPs[ipStr] = dev.Name
+				errs = append(errs, fmt.Sprintf("device '%s' has invalid IP: %s", dev.Name, dev.IP))
+			}
+		} else if portValid {
+			_, effPort := ResolveDeviceEndpoint(dev, inv.Defaults)
+			if effPort >= 1 && effPort <= 65535 {
+				canonicalIP := net.ParseIP(ipStr).String()
+				epKey := net.JoinHostPort(canonicalIP, strconv.Itoa(effPort))
+				if existingName, exists := seenEndpoints[epKey]; exists {
+					errs = append(errs, fmt.Sprintf("duplicate device IP %q on port %d detected (used by '%s' and '%s')", ipStr, effPort, existingName, dev.Name))
+				} else {
+					seenEndpoints[epKey] = dev.Name
+				}
 			}
 		}
 
@@ -692,6 +752,7 @@ func ValidateConfig(sys *SystemConfig, inv *InventoryConfig) []string {
 
 		// Detect device configuration properties accidentally placed inside labels
 		reservedKeys := map[string]string{
+			"port":               "port (integer)",
 			"ssl":                "ssl (boolean)",
 			"username":           "username (string)",
 			"password":           "password (string)",
@@ -763,13 +824,21 @@ func fileExists(p string) bool {
 }
 
 // IsTargetAllowed checks if target matches an entry or CIDR in the allowed targets list.
+// Targets supplied as host:port (for example "192.168.1.10:8080" or "[fd00::1]:8080") have their
+// host portion extracted when matching against IP or CIDR entries.
 // If allowedList is empty, all targets are allowed.
 func IsTargetAllowed(target string, allowedList []string) bool {
 	if len(allowedList) == 0 {
 		return true
 	}
 	target = strings.TrimSpace(target)
-	targetIP := net.ParseIP(target)
+	targetHost := target
+	if net.ParseIP(target) == nil {
+		if h, _, err := net.SplitHostPort(target); err == nil && h != "" {
+			targetHost = h
+		}
+	}
+	targetIP := net.ParseIP(targetHost)
 
 	for _, entry := range allowedList {
 		entry = strings.TrimSpace(entry)
@@ -782,11 +851,14 @@ func IsTargetAllowed(target string, allowedList []string) bool {
 				return true
 			}
 		} else {
+			if strings.EqualFold(target, entry) {
+				return true
+			}
 			if targetIP != nil && net.ParseIP(entry) != nil {
 				if targetIP.Equal(net.ParseIP(entry)) {
 					return true
 				}
-			} else if strings.EqualFold(target, entry) {
+			} else if strings.EqualFold(targetHost, entry) {
 				return true
 			}
 		}

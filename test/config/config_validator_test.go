@@ -551,6 +551,78 @@ func TestValidateConfigAllOptions(t *testing.T) {
 			t.Fatalf("expected >= 5 inventory validation errors, got %d: %v", len(errs), errs)
 		}
 	})
+
+	t.Run("Custom Ports Global Individual and NAT Multi-Port", func(t *testing.T) {
+		sys := config.DefaultSystemConfig()
+		sys.Server.ProbeAllowedTargets = []string{"10.0.0.0/8", "192.168.1.50:8080"}
+		sslTrue := true
+
+		// 1. Valid mixed inventory: global defaults.port=8080, device inheriting 8080,
+		// device overriding back to 80, NAT sharing IP on 8081/8082, and SSL override.
+		mixedInv := &config.InventoryConfig{
+			Defaults: config.DefaultsConfig{
+				SSL:  false,
+				Port: config.IntPtr(8080),
+			},
+			Devices: []config.DeviceConfig{
+				{Name: "AP-Inherit-8080", IP: "10.0.0.10"},
+				{Name: "AP-Override-80", IP: "10.0.0.11", Port: config.IntPtr(80)},
+				{Name: "AP-NAT-1", IP: "10.0.0.20", Port: config.IntPtr(8081)},
+				{Name: "AP-NAT-2", IP: "10.0.0.20", Port: config.IntPtr(8082)},
+				{Name: "AP-SSL-Default443", IP: "10.0.0.20", SSL: &sslTrue},
+				{Name: "AP-SSL-Custom8443", IP: "10.0.0.20", SSL: &sslTrue, Port: config.IntPtr(8443)},
+			},
+		}
+		if errs := config.ValidateConfig(sys, mixedInv); len(errs) != 0 {
+			t.Fatalf("expected valid mixed port inventory to pass, got: %v", errs)
+		}
+
+		// 2. Duplicate IP + same effective port (inherited 8080 vs explicit 8080) must fail
+		dupPortInv := &config.InventoryConfig{
+			Defaults: config.DefaultsConfig{Port: config.IntPtr(8080)},
+			Devices: []config.DeviceConfig{
+				{Name: "AP-A", IP: "10.0.0.10"},
+				{Name: "AP-B", IP: "10.0.0.10", Port: config.IntPtr(8080)},
+			},
+		}
+		if errs := config.ValidateConfig(sys, dupPortInv); len(errs) == 0 || !strings.Contains(errs[0], "duplicate device IP") {
+			t.Fatalf("expected duplicate IP+port error, got: %v", errs)
+		}
+
+		// 3. Invalid defaults.port (0 and >65535), invalid device port, port in labels, and ip:port syntax hint
+		badPortSys := config.DefaultSystemConfig()
+		badPortSys.Server.ProbeAllowedTargets = []string{"192.168.1.50:99999"}
+		badPortInv := &config.InventoryConfig{
+			Defaults: config.DefaultsConfig{Port: config.IntPtr(0)},
+			Devices: []config.DeviceConfig{
+				{
+					Name: "AP-BadPort",
+					IP:   "10.0.0.1",
+					Port: config.IntPtr(70000),
+					Labels: map[string]string{
+						"port": "8080",
+					},
+				},
+				{
+					Name: "AP-HostPortInIP",
+					IP:   "10.0.0.2:8080",
+				},
+			},
+		}
+		errs := config.ValidateConfig(badPortSys, badPortInv)
+		joined := strings.Join(errs, " | ")
+		for _, want := range []string{
+			"invalid IP or hostname in server.probe_allowed_targets",
+			"invalid defaults.port: 0",
+			"has invalid port: 70000",
+			"reserved parameter port (integer)",
+			"specify 'ip: \"10.0.0.2\"' and 'port: 8080' as separate fields",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("expected validation error containing %q, got: %s", want, joined)
+			}
+		}
+	})
 }
 
 func TestLoadConfig_MalformedYAML(t *testing.T) {

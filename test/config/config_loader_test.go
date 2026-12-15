@@ -57,7 +57,7 @@ logging:
 }
 
 func TestIsTargetAllowed(t *testing.T) {
-	allowlist := []string{"10.0.0.0/8", "192.168.1.50", "radio.internal"}
+	allowlist := []string{"10.0.0.0/8", "2001:db8::/32", "192.168.1.50", "192.168.1.60:8080", "radio.internal"}
 
 	if !config.IsTargetAllowed("172.16.0.1", nil) {
 		t.Errorf("expected empty allowlist to permit any target")
@@ -67,20 +67,44 @@ func TestIsTargetAllowed(t *testing.T) {
 		t.Errorf("expected 10.1.2.3 to be allowed by 10.0.0.0/8")
 	}
 
+	if !config.IsTargetAllowed("10.1.2.3:8080", allowlist) {
+		t.Errorf("expected 10.1.2.3:8080 to be allowed by CIDR 10.0.0.0/8")
+	}
+
+	if !config.IsTargetAllowed("[2001:db8::1]:8080", allowlist) {
+		t.Errorf("expected [2001:db8::1]:8080 to be allowed by CIDR 2001:db8::/32")
+	}
+
 	if !config.IsTargetAllowed("192.168.1.50", allowlist) {
 		t.Errorf("expected 192.168.1.50 to be allowed")
+	}
+
+	if !config.IsTargetAllowed("192.168.1.50:8080", allowlist) {
+		t.Errorf("expected 192.168.1.50:8080 to be allowed by IP entry 192.168.1.50")
+	}
+
+	if !config.IsTargetAllowed("192.168.1.60:8080", allowlist) {
+		t.Errorf("expected 192.168.1.60:8080 to be allowed by exact host:port entry")
+	}
+
+	if config.IsTargetAllowed("192.168.1.60:9090", allowlist) {
+		t.Errorf("expected 192.168.1.60:9090 to be rejected when only 192.168.1.60:8080 is allowed")
 	}
 
 	if !config.IsTargetAllowed("radio.internal", allowlist) {
 		t.Errorf("expected radio.internal to be allowed")
 	}
 
+	if !config.IsTargetAllowed("radio.internal:8080", allowlist) {
+		t.Errorf("expected radio.internal:8080 to be allowed")
+	}
+
 	if config.IsTargetAllowed("192.168.1.51", allowlist) {
 		t.Errorf("expected 192.168.1.51 to be rejected")
 	}
 
-	if config.IsTargetAllowed("172.16.1.1", allowlist) {
-		t.Errorf("expected 172.16.1.1 to be rejected")
+	if config.IsTargetAllowed("172.16.1.1:8080", allowlist) {
+		t.Errorf("expected 172.16.1.1:8080 to be rejected")
 	}
 }
 
@@ -144,6 +168,9 @@ devices:
   "192.168.1.30":
     username: "ip_user"
     password: "ip_password"
+  "192.168.1.40:8081":
+    username: "nat1_user"
+    password: "nat1_password"
 `
 	configContent := `
 defaults:
@@ -155,6 +182,9 @@ devices:
     ip: "192.168.1.20"
   - name: "Dev3"
     ip: "192.168.1.30"
+  - name: "Dev4-NAT"
+    ip: "192.168.1.40"
+    port: 8081
 `
 	if err := os.WriteFile(secretsFile, []byte(secretsContent), 0600); err != nil {
 		t.Fatalf("failed to write secrets: %v", err)
@@ -174,14 +204,17 @@ devices:
 	if inv.Defaults.Password != "secret_password" {
 		t.Errorf("expected password 'secret_password', got %q", inv.Defaults.Password)
 	}
-	if len(inv.Devices) != 3 {
-		t.Fatalf("expected 3 devices, got %d", len(inv.Devices))
+	if len(inv.Devices) != 4 {
+		t.Fatalf("expected 4 devices, got %d", len(inv.Devices))
 	}
 	if inv.Devices[1].Username != "dev2_user" || inv.Devices[1].Password != "dev2_password" {
 		t.Errorf("expected Dev2 override from secrets.yaml by name, got user=%q pass=%q", inv.Devices[1].Username, inv.Devices[1].Password)
 	}
 	if inv.Devices[2].Username != "ip_user" || inv.Devices[2].Password != "ip_password" {
 		t.Errorf("expected Dev3 override from secrets.yaml by IP, got user=%q pass=%q", inv.Devices[2].Username, inv.Devices[2].Password)
+	}
+	if inv.Devices[3].Username != "nat1_user" || inv.Devices[3].Password != "nat1_password" {
+		t.Errorf("expected Dev4-NAT override from secrets.yaml by ip:port, got user=%q pass=%q", inv.Devices[3].Username, inv.Devices[3].Password)
 	}
 
 	// Verify examples/secrets.yaml.example is valid YAML and loads cleanly when referenced

@@ -413,16 +413,8 @@ func runSuiteConnectivity(sysConf *config.SystemConfig, invConf *config.Inventor
 	failed := 0
 
 	for _, sc := range filtered {
-		fmt.Printf("  -> Target: %s (%s, SSL=%v)\n", sc.Name, sc.IP, sc.SSL)
-
-		port := 80
-		if sc.SSL {
-			port = 443
-		}
-		addr := sc.IP
-		if _, _, splitErr := net.SplitHostPort(sc.IP); splitErr != nil {
-			addr = net.JoinHostPort(sc.IP, fmt.Sprintf("%d", port))
-		}
+		addr := sc.Endpoint()
+		fmt.Printf("  -> Target: %s (%s, SSL=%v)\n", sc.Name, addr, sc.SSL)
 
 		// Step A: TCP Socket Reachability
 		conn, err := net.DialTimeout("tcp", addr, sc.TimeoutSocket)

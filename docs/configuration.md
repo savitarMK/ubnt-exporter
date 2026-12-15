@@ -91,6 +91,7 @@ defaults:
   username: "monitoring_user"
   password: "GlobalSecretPassword123"
   ssl: false
+  # port: 8080
   labels:
     region: "us-east"
     network: "core"
@@ -102,6 +103,14 @@ devices:
     labels:
       tower: "tower-north"
       sector: "alpha"
+
+  # Host with custom HTTP Server Port (or NAT port-forwarding)
+  - name: "AP-SECTOR-02"
+    ip: "192.168.1.30"
+    port: 8080
+    labels:
+      tower: "tower-north"
+      sector: "beta"
 
   # Host with dedicated credentials, HTTPS, and collector overrides
   - name: "AP-BACKHAUL-01"
@@ -132,6 +141,7 @@ Defines fallback values inherited by all devices that do not specify their own o
 | `username` | string | `""` | Default AirOS administrative username. |
 | `password` | string | `""` | Default AirOS administrative password. |
 | `ssl` | boolean | `false` | Default connection scheme (`true` for HTTPS, `false` for HTTP). Built-in client supports modern TLS ECDHE and legacy RSA cipher suites (`TLS_RSA_WITH_AES_*`) for AirOS v6. |
+| `port` | integer | `80` / `443` | Optional default TCP port (`1-65535`) for AirOS HTTP (`Server Port`) or HTTPS (`Secure Server Port`). When omitted, defaults to `80` (`ssl: false`) or `443` (`ssl: true`). Inherited by devices using the same `ssl` scheme unless overridden per device. |
 | `credentials_file` | string | `""` | Path to an external secrets file containing credentials. |
 | `labels` | key/value map | `{}` | Global dimensional labels automatically inherited by all devices and injected into **every** exported metric (system, wireless, airfiber, interfaces, peers, and scrape status) for direct Grafana panel filtering and grouping. |
 
@@ -142,7 +152,8 @@ Defines the list of Ubiquiti hardware targets:
 | Parameter | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `name` | string | Yes | Unique human-readable identifier (e.g. `AP-TOWER-01`). Must be unique across all devices to prevent Prometheus label collisions and startup validation errors. Emitted as the `name` label in Prometheus metrics. |
-| `ip` | string | Yes | IPv4 or IPv6 address of the target device. Emitted as the `ip` label. |
+| `ip` | string | Yes | IPv4 or IPv6 address of the target device (without `:port`). Emitted cleanly as the `ip` label. Multiple devices may share the same `ip` when differentiated by `port` (e.g., NAT port-forwarding). |
+| `port` | integer | No | Device-level TCP port override (`1-65535`), such as `8080` for custom HTTP `Server Port`, `8443` for custom HTTPS `Secure Server Port`, or `80` to override a global `defaults.port: 8080` back to the standard port. |
 | `username` | string | No | Device-level administrative username override. Inherits from `defaults` if omitted. |
 | `password` | string | No | Device-level administrative password override. Inherits from `defaults` if omitted. |
 | `ssl` | boolean | No | Device-level SSL toggle (`true` for HTTPS, `false` for HTTP). Compatible with modern AirOS v8 and legacy AirOS v6 TLS cipher suites. Inherits from `defaults` if omitted. |
@@ -165,7 +176,7 @@ Enables or disables metric collection modules across the inventory:
 
 > [!IMPORTANT]
 > **Correct Placement of Connection Settings**  
-> In YAML, indentation establishes hierarchy. Connection properties (`username`, `password`, `ssl`, and `enabled_collectors`) must be indented at the device level (indented 4 spaces, matching `name` and `ip`).  
+> In YAML, indentation establishes hierarchy. Connection properties (`port`, `username`, `password`, `ssl`, and `enabled_collectors`) must be indented at the device level (indented 4 spaces, matching `name` and `ip`).  
 >
 > If these parameters are inadvertently indented under `labels:`, YAML parses them as dimensional Prometheus metric labels rather than connection credentials, causing authentication to fail with `HTTP 401 Unauthorized`.
 
@@ -405,7 +416,7 @@ Prometheus can scrape Unix Domain Sockets directly using the `http_sd_configs` o
 The exporter listens for POSIX `SIGHUP` signals. Sending `SIGHUP` (or running `ubnt-exporter reload`) reloads both `system.yaml` and `config.yaml` at runtime without interrupting active scrapes or restarting the container:
 - Updates the logging severity level dynamically.
 - Re-discovers custom dimensional labels (`defaults.labels` and `devices[].labels`, such as `pop`, `area`, `tower`, `sector`), updates all 159 metric descriptors in memory, and immediately purges stale label series if a device's name or custom label values changed.
-- Preserves active `X-Auth-Token` sessions for existing devices whose credentials and SSL settings have not changed.
+- Preserves active `X-Auth-Token` sessions for existing devices whose credentials, port, and SSL settings have not changed.
 
 ```bash
 # Automated safe reload with pre-validation and log confirmation:

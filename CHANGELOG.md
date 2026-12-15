@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and uses 
 
 ## [Unreleased]
 
+### Added
+
+- **`[FEATURE]` Global and per-device custom port support (`defaults.port` and `devices[].port`)**: Supports non-standard AirOS HTTP `Server Port` (e.g. `8080`), custom HTTPS `Secure Server Port` (e.g. `8443`), mixed inventories overriding global `defaults.port` back to `80`/`443` per device, and multiple NAT port-forwarded radios behind a single IP while keeping the Prometheus `ip` label clean. Updated configuration validator, `SIGHUP` token/store reload, `/probe` target resolution, and CLI connectivity diagnostics.
+
 ### Security
 
 - **`[SECURITY]` Go toolchain 1.27.4 → 1.27.5**: Fixes GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7038, GO-2026-7039, and GO-2026-7037 across `net/http`, `encoding/json`, and `mime/multipart` reported by `govulncheck`. Updated `go.mod`, `Dockerfile` builder image (`golang:1.27.5-bookworm`), CI workflows, and documentation.

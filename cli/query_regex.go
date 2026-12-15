@@ -131,7 +131,7 @@ func FilterScrapersByTarget(scrapers []*scraper.DeviceScraper, targetPattern str
 
 	var exact []*scraper.DeviceScraper
 	for _, sc := range scrapers {
-		if strings.EqualFold(sc.Name, trimmed) || sc.IP == trimmed {
+		if strings.EqualFold(sc.Name, trimmed) || sc.IP == trimmed || sc.Endpoint() == trimmed {
 			exact = append(exact, sc)
 		}
 	}
@@ -146,7 +146,7 @@ func FilterScrapersByTarget(scrapers []*scraper.DeviceScraper, targetPattern str
 
 	var matched []*scraper.DeviceScraper
 	for _, sc := range scrapers {
-		if re.MatchString(sc.Name) || re.MatchString(sc.IP) {
+		if re.MatchString(sc.Name) || re.MatchString(sc.IP) || re.MatchString(sc.Endpoint()) {
 			matched = append(matched, sc)
 			continue
 		}

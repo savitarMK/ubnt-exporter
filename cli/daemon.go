@@ -297,24 +297,25 @@ func CmdRunContext(parentCtx context.Context, reloadTrigger <-chan struct{}, con
 		if newWorkers != cap(sem) {
 			sem = make(chan struct{}, newWorkers)
 		}
-		oldByIP := make(map[string]*scraper.DeviceScraper, len(scrapers))
+		oldByIdentity := make(map[string]*scraper.DeviceScraper, len(scrapers))
 		for _, oldSc := range scrapers {
-			oldByIP[oldSc.IP] = oldSc
+			oldByIdentity[oldSc.Name+"\x00"+oldSc.IP] = oldSc
 		}
-		newIPSet := make(map[string]bool, len(newScrapers))
+		newStoreKeys := make(map[string]bool, len(newScrapers))
 		for _, newSc := range newScrapers {
-			newIPSet[newSc.IP] = true
-			if prev, ok := oldByIP[newSc.IP]; ok {
-				if prev.Name != newSc.Name || !mapsEqual(prev.CustomLabels, newSc.CustomLabels) {
+			idKey := newSc.Name + "\x00" + newSc.IP
+			newStoreKeys[idKey] = true
+			if prev, ok := oldByIdentity[idKey]; ok {
+				if !mapsEqual(prev.CustomLabels, newSc.CustomLabels) {
 					store.PurgeDevice(prev.Name, prev.IP)
 				}
-				if prev.Username == newSc.Username && prev.Password == newSc.Password && prev.SSL == newSc.SSL {
+				if prev.Port == newSc.Port && prev.SSL == newSc.SSL && prev.Username == newSc.Username && prev.Password == newSc.Password {
 					newSc.Token = prev.Token
 				}
 			}
 		}
 		for _, oldSc := range scrapers {
-			if !newIPSet[oldSc.IP] {
+			if !newStoreKeys[oldSc.Name+"\x00"+oldSc.IP] {
 				store.PurgeDevice(oldSc.Name, oldSc.IP)
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -600,5 +601,152 @@ func TestNewDeviceScraperURLHostPassthrough(t *testing.T) {
 		if sc.BaseURL != want {
 			t.Errorf("%s: expected %q, got %q", ip, want, sc.BaseURL)
 		}
+	}
+}
+
+func TestNewDeviceScraperPortInheritanceAndOverrides(t *testing.T) {
+	sslTrue := true
+	sslFalse := false
+
+	cases := []struct {
+		name         string
+		defaults     config.DefaultsConfig
+		dev          config.DeviceConfig
+		wantPort     int
+		wantSSL      bool
+		wantBaseURL  string
+		wantEndpoint string
+		wantIP       string
+	}{
+		{
+			name:         "default HTTP port 80 when unset",
+			defaults:     config.DefaultsConfig{SSL: false},
+			dev:          config.DeviceConfig{Name: "AP1", IP: "192.168.1.21"},
+			wantPort:     80,
+			wantSSL:      false,
+			wantBaseURL:  "http://192.168.1.21/api/v1.0",
+			wantEndpoint: "192.168.1.21:80",
+			wantIP:       "192.168.1.21",
+		},
+		{
+			name:         "device custom HTTP port 8080 overriding default 80",
+			defaults:     config.DefaultsConfig{SSL: false},
+			dev:          config.DeviceConfig{Name: "AP2", IP: "192.168.1.21", Port: config.IntPtr(8080)},
+			wantPort:     8080,
+			wantSSL:      false,
+			wantBaseURL:  "http://192.168.1.21:8080/api/v1.0",
+			wantEndpoint: "192.168.1.21:8080",
+			wantIP:       "192.168.1.21",
+		},
+		{
+			name:         "inherit global defaults.port 8080",
+			defaults:     config.DefaultsConfig{SSL: false, Port: config.IntPtr(8080)},
+			dev:          config.DeviceConfig{Name: "AP3", IP: "192.168.1.22"},
+			wantPort:     8080,
+			wantSSL:      false,
+			wantBaseURL:  "http://192.168.1.22:8080/api/v1.0",
+			wantEndpoint: "192.168.1.22:8080",
+			wantIP:       "192.168.1.22",
+		},
+		{
+			name:         "device override back to port 80 when defaults.port is 8080",
+			defaults:     config.DefaultsConfig{SSL: false, Port: config.IntPtr(8080)},
+			dev:          config.DeviceConfig{Name: "AP4", IP: "192.168.1.23", Port: config.IntPtr(80)},
+			wantPort:     80,
+			wantSSL:      false,
+			wantBaseURL:  "http://192.168.1.23/api/v1.0",
+			wantEndpoint: "192.168.1.23:80",
+			wantIP:       "192.168.1.23",
+		},
+		{
+			name:         "device overriding ssl=true without port ignores HTTP defaults.port 8080 and uses 443",
+			defaults:     config.DefaultsConfig{SSL: false, Port: config.IntPtr(8080)},
+			dev:          config.DeviceConfig{Name: "AP5", IP: "192.168.1.24", SSL: &sslTrue},
+			wantPort:     443,
+			wantSSL:      true,
+			wantBaseURL:  "https://192.168.1.24/api/v1.0",
+			wantEndpoint: "192.168.1.24:443",
+			wantIP:       "192.168.1.24",
+		},
+		{
+			name:         "device overriding ssl=false without port ignores HTTPS defaults.port 8443 and uses 80",
+			defaults:     config.DefaultsConfig{SSL: true, Port: config.IntPtr(8443)},
+			dev:          config.DeviceConfig{Name: "AP6", IP: "192.168.1.25", SSL: &sslFalse},
+			wantPort:     80,
+			wantSSL:      false,
+			wantBaseURL:  "http://192.168.1.25/api/v1.0",
+			wantEndpoint: "192.168.1.25:80",
+			wantIP:       "192.168.1.25",
+		},
+		{
+			name:         "IPv6 with custom HTTPS port 8443",
+			defaults:     config.DefaultsConfig{SSL: true},
+			dev:          config.DeviceConfig{Name: "AP7", IP: "fd00::21", Port: config.IntPtr(8443)},
+			wantPort:     8443,
+			wantSSL:      true,
+			wantBaseURL:  "https://[fd00::21]:8443/api/v1.0",
+			wantEndpoint: "[fd00::21]:8443",
+			wantIP:       "fd00::21",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := scraper.NewDeviceScraper(tc.dev, tc.defaults, nil, nil, nil)
+			if sc.Port != tc.wantPort {
+				t.Errorf("Port: expected %d, got %d", tc.wantPort, sc.Port)
+			}
+			if sc.SSL != tc.wantSSL {
+				t.Errorf("SSL: expected %v, got %v", tc.wantSSL, sc.SSL)
+			}
+			if sc.BaseURL != tc.wantBaseURL {
+				t.Errorf("BaseURL: expected %q, got %q", tc.wantBaseURL, sc.BaseURL)
+			}
+			if sc.Endpoint() != tc.wantEndpoint {
+				t.Errorf("Endpoint(): expected %q, got %q", tc.wantEndpoint, sc.Endpoint())
+			}
+			if sc.IP != tc.wantIP {
+				t.Errorf("IP label field: expected %q, got %q", tc.wantIP, sc.IP)
+			}
+		})
+	}
+}
+
+func TestScrapeCustomPortPreservesCleanIPLabel(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1.0/user/login":
+			w.Header().Set("X-Auth-Token", "port-tok")
+			w.WriteHeader(http.StatusOK)
+		case "/api/v1.0/statistics":
+			_, _ = w.Write([]byte(`{"device":{"cpu":{"usage":19.0},"ram":{"usage":41.0}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	host, portStr, err := net.SplitHostPort(strings.TrimPrefix(ts.URL, "http://"))
+	if err != nil {
+		t.Fatalf("SplitHostPort: %v", err)
+	}
+	port, _ := strconv.Atoi(portStr)
+
+	dev := config.DeviceConfig{
+		Name:     "AP-CustomPort",
+		IP:       host,
+		Port:     config.IntPtr(port),
+		Username: "admin",
+		Password: "secret",
+	}
+	sc := scraper.NewDeviceScraper(dev, config.DefaultsConfig{}, config.DefaultSystemConfig(), map[string]bool{"system": true}, nil)
+	store := metrics.NewStore()
+	if !sc.Scrape(context.Background(), scraper.NewHTTPClient(2*time.Second), store, false) {
+		t.Fatalf("expected scrape on custom port %d to succeed", port)
+	}
+
+	// Verify metric is stored under pure IP (without :port)
+	if cpu, ok := store.GetDeviceMetric("AP-CustomPort", host, "cpu_usage"); !ok || cpu != 19.0 {
+		t.Fatalf("expected cpu_usage=19.0 stored under pure IP %q, got %v (ok=%v)", host, cpu, ok)
 	}
 }

@@ -149,6 +149,7 @@ defaults:
   username: "monitoring_user"
   password: "SecureDevicePassword123"
   ssl: false
+  # port: 8080                # Optional global custom HTTP/HTTPS port (defaults to 80 or 443)
   labels:
     region: "us-east"
     network: "core"
@@ -156,6 +157,7 @@ defaults:
 devices:
   - name: "AP-SECTOR-01"
     ip: "192.168.1.10"
+    # port: 8080              # Optional per-device port override (e.g., 8080, 8443, or 80)
     labels:
       tower: "tower-north"
       sector: "alpha"

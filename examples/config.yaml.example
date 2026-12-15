@@ -3,6 +3,7 @@ defaults:
   password: "YOUR_PASSWORD"
   # credentials_file: "secrets.yaml"    # Optional: External credentials file for GitOps secret separation (see examples/secrets.yaml.example)
   ssl: false                            # Default SSL protocol (false for HTTP :80, true for HTTPS :443)
+  # port: 8080                          # Optional: Default custom HTTP/HTTPS port for all devices (1-65535; overrides 80/443)
   labels:                               # Global default labels inherited by all devices
     region: "us-east"
     network: "core"
@@ -10,17 +11,17 @@ defaults:
 devices:
   # Example 1: Minimal device configuration inheriting global credentials and defaults
   - name: "AP-SECTOR-01"                # Unique hostname or device identifier
-    ip: "192.168.1.10"                  # Unique IP address
+    ip: "192.168.1.10"                  # Target IPv4 or IPv6 address (emitted cleanly as the 'ip' label)
     labels:                             # Custom dimensional labels for this device
       tower: "tower-north"
       sector: "alpha"
 
   # Example 2: Device configuration with custom connection parameters and collector overrides
-  # NOTE: 'ssl', 'username', and 'password' are top-level device properties (indented 4 spaces).
+  # NOTE: 'port', 'ssl', 'username', and 'password' are top-level device properties (indented 4 spaces).
   # DO NOT place or indent them under 'labels:', or YAML will treat them as metric label tags!
   - name: "AP-BACKHAUL-01"
     ip: "192.168.1.20"
-    ssl: true                           # Device override: Connect via HTTPS (:443)
+    ssl: true                           # Device override: Connect via HTTPS (:443 unless 'port' is also set)
     username: "custom_admin"            # Device override: Dedicated username for this host
     password: "CustomPassword123"       # Device override: Dedicated password for this host
     labels:
@@ -28,6 +29,15 @@ devices:
       role: "backhaul"
     enabled_collectors:
       peers: false                      # Device override: Disable peer telemetry for this AP only
+
+  # Example 3: Device using a custom AirOS web server port (e.g. Server Port 8080 or NAT port-forwarding)
+  # Individual 'port' overrides 'defaults.port' (for instance, setting 'port: 80' here when 'defaults.port: 8080').
+  - name: "AP-SECTOR-02"
+    ip: "192.168.1.30"
+    port: 8080                          # Device override: Connect via custom TCP port (HTTP :8080, or HTTPS :8443 with ssl: true)
+    labels:
+      tower: "tower-north"
+      sector: "beta"
 
 enabled_collectors:
   wireless:   true                      # WLAN AirMAX / LTU metrics

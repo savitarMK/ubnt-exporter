@@ -71,7 +71,7 @@ func NewProbeHandler(state func() ProbeState, maxConcurrent int, promOpts promht
 
 		var targetScraper *scraper.DeviceScraper
 		for _, s := range st.Scrapers {
-			if s.IP == target || s.Name == target {
+			if s.Name == target || s.Endpoint() == target || s.IP == target {
 				targetScraper = s
 				break
 			}

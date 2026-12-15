@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type DeviceScraper struct {
 	mu                sync.Mutex
 	Name              string
 	IP                string
+	Port              int
 	Username          string
 	Password          string
 	SSL               bool
@@ -41,6 +43,19 @@ type DeviceScraper struct {
 	BackoffTime       time.Duration
 	NextAllowedScrape time.Time
 	Token             string
+}
+
+// Endpoint returns the effective host:port network address dialed for this device.
+func (d *DeviceScraper) Endpoint() string {
+	if net.ParseIP(d.IP) == nil {
+		if _, _, err := net.SplitHostPort(d.IP); err == nil {
+			return d.IP
+		}
+	}
+	if d.Port > 0 {
+		return net.JoinHostPort(d.IP, strconv.Itoa(d.Port))
+	}
+	return d.IP
 }
 
 // NewDeviceScraper constructs a new DeviceScraper with inherited defaults and overrides.
@@ -74,16 +89,31 @@ func NewDeviceScraper(
 		name = ip
 	}
 
-	useSSL := defaults.SSL
-	if dev.SSL != nil {
-		useSSL = *dev.SSL
-	}
+	useSSL, port := config.ResolveDeviceEndpoint(dev, defaults)
+	explicitPort := dev.Port != nil || (defaults.Port != nil && useSSL == defaults.SSL)
 
 	protocol := "http"
 	if useSSL {
 		protocol = "https"
 	}
-	baseURL := fmt.Sprintf("%s://%s/api/v1.0", protocol, urlHost(ip))
+
+	var hostExpr string
+	if !explicitPort && net.ParseIP(ip) == nil {
+		if _, pStr, err := net.SplitHostPort(ip); err == nil {
+			if p, pErr := strconv.Atoi(pStr); pErr == nil && p >= 1 && p <= 65535 {
+				port = p
+			}
+			hostExpr = ip
+		}
+	}
+	if hostExpr == "" {
+		if (useSSL && port == 443) || (!useSSL && port == 80) {
+			hostExpr = urlHost(ip)
+		} else {
+			hostExpr = net.JoinHostPort(ip, strconv.Itoa(port))
+		}
+	}
+	baseURL := fmt.Sprintf("%s://%s/api/v1.0", protocol, hostExpr)
 
 	mergedLabels := make(map[string]string, len(defaults.Labels)+len(dev.Labels))
 	for k, v := range defaults.Labels {
@@ -124,6 +154,7 @@ func NewDeviceScraper(
 	return &DeviceScraper{
 		Name:           name,
 		IP:             ip,
+		Port:           port,
 		Username:       username,
 		Password:       password,
 		SSL:            useSSL,
