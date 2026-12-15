@@ -16,12 +16,13 @@ devices:
       tower: "tower-north"
       sector: "alpha"
 
-  # Example 2: Device configuration with custom connection parameters and collector overrides
+  # Example 2: Device with hardened custom HTTPS port (AirOS 'SECURE SERVER PORT: 8443')
   # NOTE: 'port', 'ssl', 'username', and 'password' are top-level device properties (indented 4 spaces).
   # DO NOT place or indent them under 'labels:', or YAML will treat them as metric label tags!
   - name: "AP-BACKHAUL-01"
     ip: "192.168.1.20"
-    ssl: true                           # Device override: Connect via HTTPS (:443 unless 'port' is also set)
+    ssl: true                           # Device override: Encrypted HTTPS (must match AirOS 'SECURE SERVER PORT')
+    port: 8443                          # Optional: Custom HTTPS port (omit for default :443)
     username: "custom_admin"            # Device override: Dedicated username for this host
     password: "CustomPassword123"       # Device override: Dedicated password for this host
     labels:
@@ -30,11 +31,14 @@ devices:
     enabled_collectors:
       peers: false                      # Device override: Disable peer telemetry for this AP only
 
-  # Example 3: Device using a custom AirOS web server port (e.g. Server Port 8080 or NAT port-forwarding)
-  # Individual 'port' overrides 'defaults.port' (for instance, setting 'port: 80' here when 'defaults.port: 8080').
+  # Example 3: Device using custom plain-HTTP port (AirOS 'SERVER PORT: 8080' with 'ALLOW INSECURE PROTOCOLS: ON')
+  # IMPORTANT: AirOS 'SERVER PORT' speaks plain HTTP only. Always pair it with 'ssl: false' (especially when
+  # 'defaults.ssl: true' is active globally), or 'https://' against an HTTP port will time out!
+  # Individual 'port' also overrides 'defaults.port' (e.g., set 'port: 80' here when 'defaults.port: 8080').
   - name: "AP-SECTOR-02"
     ip: "192.168.1.30"
-    port: 8080                          # Device override: Connect via custom TCP port (HTTP :8080, or HTTPS :8443 with ssl: true)
+    ssl: false                          # Explicit plain HTTP to match AirOS 'SERVER PORT'
+    port: 8080                          # Custom TCP port (1-65535); Prometheus 'ip' label remains "192.168.1.30"
     labels:
       tower: "tower-north"
       sector: "beta"

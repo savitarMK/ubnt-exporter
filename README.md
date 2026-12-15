@@ -137,7 +137,7 @@ The exporter provides production-grade configuration and alerting templates in t
 > - [`examples/alerts.yaml.example`](examples/alerts.yaml.example): Turnkey Prometheus 3.x alerting rules.
 > - [`examples/alertmanager.yaml.example`](examples/alertmanager.yaml.example): Alertmanager 0.34+ routing, Slack & Telegram templates.
 
-1. `config.yaml`: Device inventory, credentials, labels, and collector toggles (see [`examples/config.yaml.example`](examples/config.yaml.example)).
+1. `config.yaml`: Device inventory, credentials, custom HTTP/HTTPS ports (`defaults.port` & `devices[].port`), labels, and collector toggles (see [`examples/config.yaml.example`](examples/config.yaml.example) and the illustrated [AirOS Web Server Ports & SSL Alignment Guide](docs/configuration.md#airos-web-server-ports--ssl-alignment-port--ssl)).
 2. `system.yaml`: Port, scrape intervals, worker limits, and logging (see [`examples/system.yaml.example`](examples/system.yaml.example)).
 3. `alerts.yaml`: Prometheus 3.x alerting rules for RF quality, hardware, and daemon self-health (see [`examples/alerts.yaml.example`](examples/alerts.yaml.example)).
 4. `alertmanager.yaml`: Alertmanager 0.34+ notification routing, Slack/Telegram templates, and hierarchical inhibition (see [`examples/alertmanager.yaml.example`](examples/alertmanager.yaml.example)).

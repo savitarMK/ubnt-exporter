@@ -15,6 +15,12 @@ The `ubnt-exporter` uses a dual-file configuration structure designed to separat
   - [The `devices` Section](#the-devices-section)
   - [The `enabled_collectors` Section](#the-enabled_collectors-section)
   - [YAML Indentation and Parameter Placement](#yaml-indentation-and-parameter-placement)
+- [AirOS Web Server Ports & SSL Alignment (`port` & `ssl`)](#airos-web-server-ports--ssl-alignment-port--ssl)
+  - [Understanding AirOS `SECURE SERVER PORT` vs `SERVER PORT`](#understanding-airos-secure-server-port-vs-server-port)
+  - [Scenario 1: Hardened Custom HTTPS Port (`8443`)](#scenario-1-hardened-custom-https-port-8443)
+  - [Scenario 2: Assigning Port `8080` to Encrypted HTTPS](#scenario-2-assigning-port-8080-to-encrypted-https)
+  - [Scenario 3: Dual Custom Ports & HTTP `SERVER PORT` (`8080`)](#scenario-3-dual-custom-ports--http-server-port-8080)
+  - [Scenario 4: Mixed Fleet Inheritance & NAT Port-Forwarding](#scenario-4-mixed-fleet-inheritance--nat-port-forwarding)
 - [External Secrets Management](#external-secrets-management)
   - [Centralized Secrets File (`credentials_file`)](#centralized-secrets-file-credentials_file)
   - [Environment Variables](#environment-variables)
@@ -201,8 +207,194 @@ devices:
     ip: "192.168.1.10"
     labels:
       tower: "tower-alpha"
+      port: 8080               # ERROR: Parsed as a metric label, not a connection property
       ssl: true                # ERROR: Parsed as a metric label, not a connection property
       username: "admin"        # ERROR: Authentication will fail
+```
+
+---
+
+## AirOS Web Server Ports & SSL Alignment (`port` & `ssl`)
+
+Wireless Internet Service Providers (WISPs) and enterprise operators frequently change the default management ports on Ubiquiti AirOS v6/v8, LTU, and AirFiber radios for security hardening or NAT port-forwarding.
+
+### Understanding AirOS `SECURE SERVER PORT` vs `SERVER PORT`
+
+In the AirOS web interface (**Services → Web Server**), Ubiquiti radios expose **two independent TCP listeners** that speak different protocols:
+
+| AirOS Web Server Field | Default | Protocol Spoken | Required `ubnt-exporter` Settings |
+| :--- | :---: | :--- | :--- |
+| **`SECURE SERVER PORT`** (`SECURE CONNECTION: ON`) | `443` | **HTTPS (TLS encrypted)** | `ssl: true` + `port: <secure_port>` *(omit `port` if `443`)* |
+| **`SERVER PORT`** (`ALLOW INSECURE PROTOCOLS: ON`) | `80` | **Plain HTTP (unencrypted)** | `ssl: false` + `port: <server_port>` *(omit `port` if `80`)* |
+
+> [!WARNING]
+> **Protocol Mismatch (`https://` against Plain HTTP `SERVER PORT`)**  
+> AirOS **never** speaks TLS on `SERVER PORT`, and **never** allows assigning the exact same port number to both `SECURE SERVER PORT` and `SERVER PORT` simultaneously.  
+>
+> If `defaults.ssl: true` is active globally and you configure `port: 8080` on a device where `8080` is set under **`SERVER PORT`** (plain HTTP) without adding `ssl: false`, the exporter sends a TLS `ClientHello` (`POST https://<ip>:8080/api/v1.0/user/login`) to a plain-HTTP socket. The radio's web server waits for plain-text HTTP headers until `login_timeout` expires with `context deadline exceeded`. Always align `ssl: true` with `SECURE SERVER PORT` and `ssl: false` with `SERVER PORT`.
+
+### Scenario 1: Hardened Custom HTTPS Port (`8443`)
+
+**Recommended for production WISP networks.** Keep encrypted HTTPS enabled on a custom `SECURE SERVER PORT` (such as `8443`) and turn `ALLOW INSECURE PROTOCOLS` **`OFF`** so credentials can never be transmitted in plain text.
+
+<p align="center">
+  <img src="images/airos-https-custom-port-8443.png" alt="AirOS Hardened HTTPS on Secure Server Port 8443" width="820" />
+  <br />
+  <sub><em>AirOS 8 — Hardened HTTPS configuration on custom <code>SECURE SERVER PORT: 8443</code> with plain-HTTP login disabled (<code>ALLOW INSECURE PROTOCOLS: OFF</code>).</em></sub>
+</p>
+
+- **AirOS Web Server Settings:**
+  - `SECURE CONNECTION (HTTPS)`: **`ON`**
+  - `SECURE SERVER PORT`: **`8443`**
+  - `SERVER PORT`: **`80`**
+  - `ALLOW INSECURE PROTOCOLS`: **`OFF`** *(browser access moves to `https://192.168.1.20:8443`)*
+- **Matching `config.yaml` (`defaults.ssl: true` inherited):**
+
+```yaml
+defaults:
+  username: "monitoring_user"
+  password: "GlobalSecretPassword123"
+  ssl: true                             # Global default: HTTPS (:443 unless overridden)
+
+devices:
+  # Standard radio on default HTTPS :443
+  - name: "AP-SECTOR-01"
+    ip: "192.168.1.10"
+    labels:
+      tower: "tower-north"
+      sector: "alpha"
+
+  # Hardened radio on custom Secure Server Port :8443 (inherits ssl: true)
+  - name: "AP-SECTOR-02"
+    ip: "192.168.1.20"
+    port: 8443                          # Connects via https://192.168.1.20:8443/api/v1.0
+    labels:
+      tower: "tower-north"
+      sector: "beta"
+```
+
+### Scenario 2: Assigning Port `8080` to Encrypted HTTPS
+
+If your operational standard specifically requires port `8080` over **encrypted HTTPS** (`ssl: true`), free port `8080` from `SERVER PORT` first (for example, leave `SERVER PORT` on `80` or `8081`) and assign `8080` to **`SECURE SERVER PORT`**:
+
+<p align="center">
+  <img src="images/airos-https-custom-port-8080.png" alt="AirOS Encrypted HTTPS on Secure Server Port 8080" width="820" />
+  <br />
+  <sub><em>AirOS 8 — Encrypted HTTPS assigned to <code>SECURE SERVER PORT: 8080</code> after keeping plain-HTTP <code>SERVER PORT</code> on <code>80</code>.</em></sub>
+</p>
+
+- **AirOS Web Server Settings:**
+  - `SECURE CONNECTION (HTTPS)`: **`ON`**
+  - `SECURE SERVER PORT`: **`8080`**
+  - `SERVER PORT`: **`80`** *(must differ from `SECURE SERVER PORT`)*
+  - `ALLOW INSECURE PROTOCOLS`: **`OFF`** *(or `ON` if required by legacy tools; browser access uses `https://192.168.1.21:8080`)*
+- **Matching `config.yaml`:**
+
+```yaml
+defaults:
+  username: "monitoring_user"
+  password: "GlobalSecretPassword123"
+  ssl: true
+
+devices:
+  - name: "AP-MST-11"
+    ip: "192.168.1.21"
+    port: 8080                          # Inherits ssl: true -> connects via https://192.168.1.21:8080/api/v1.0
+    labels:
+      tower: "tower-mst"
+      sector: "mst-11"
+```
+
+### Scenario 3: Dual Custom Ports & HTTP `SERVER PORT` (`8080`)
+
+When a radio runs both a custom `SECURE SERVER PORT` (`8443`) and a custom plain-HTTP `SERVER PORT` (`8080`) with `ALLOW INSECURE PROTOCOLS: ON`, you can target either listener as long as `ssl` matches the chosen port:
+
+<p align="center">
+  <img src="images/airos-dual-custom-ports-8443-8080.png" alt="AirOS Dual Custom Ports 8443 HTTPS and 8080 HTTP" width="820" />
+  <br />
+  <sub><em>AirOS 8 — Dual custom listeners active simultaneously: <code>SECURE SERVER PORT: 8443</code> (HTTPS) and <code>SERVER PORT: 8080</code> (plain HTTP).</em></sub>
+</p>
+
+- **Option A — Scrape via Encrypted `SECURE SERVER PORT` (`8443`, recommended):**
+
+```yaml
+  - name: "AP-DUAL-PORT"
+    ip: "192.168.1.30"
+    ssl: true
+    port: 8443                          # Connects via https://192.168.1.30:8443/api/v1.0
+```
+
+- **Option B — Scrape via Plain-HTTP `SERVER PORT` (`8080`) inside an HTTPS-default inventory:**
+  When `defaults.ssl: true` is set globally, explicitly add **`ssl: false`** alongside `port: 8080`:
+
+```yaml
+defaults:
+  username: "monitoring_user"
+  password: "GlobalSecretPassword123"
+  ssl: true                             # Fleet default is HTTPS (:443)
+
+devices:
+  - name: "AP-HTTP-8080"
+    ip: "192.168.1.30"
+    ssl: false                          # Required override: port 8080 is AirOS plain-HTTP SERVER PORT
+    port: 8080                          # Connects via http://192.168.1.30:8080/api/v1.0
+    labels:
+      tower: "tower-north"
+```
+
+> [!TIP]
+> **Immediate Reconnection After Changing AirOS Ports**  
+> After clicking **`SAVE CHANGES`** in AirOS and updating `config.yaml`, run `ubnt-exporter reload` (or `docker exec ubnt-exporter ubnt-exporter reload`). Hot-reloading immediately invalidates the old port's session state and clears any active `failure_backoff` window (`120s` by default) so metrics recover on the spot.
+
+### Scenario 4: Mixed Fleet Inheritance & NAT Port-Forwarding
+
+`defaults.port` and `devices[].port` follow the same global-inheritance and per-device override model as credentials, `ssl`, and `labels`, while **keeping the Prometheus `ip` label pure** (never appending `:port` to `ip` or `ap_ip` series labels):
+
+| `defaults` Configuration | `devices[]` Override | Effective Endpoint Dialed | Exported `ip` Label |
+| :--- | :--- | :--- | :--- |
+| `ssl: false` *(no `port`)* | *(none)* | `http://192.168.1.10/api/v1.0` (`:80`) | `192.168.1.10` |
+| `ssl: true` *(no `port`)* | *(none)* | `https://192.168.1.10/api/v1.0` (`:443`) | `192.168.1.10` |
+| `ssl: false, port: 8080` | *(none — inherits `8080`)* | `http://192.168.1.10:8080/api/v1.0` | `192.168.1.10` |
+| `ssl: false, port: 8080` | `port: 80` *(back to standard)* | `http://192.168.1.11/api/v1.0` (`:80`) | `192.168.1.11` |
+| `ssl: false, port: 8080` | `ssl: true` *(scheme changed)* | `https://192.168.1.12/api/v1.0` (`:443`) | `192.168.1.12` |
+| `ssl: true, port: 8443` | `port: 443` *(back to standard)* | `https://192.168.1.13/api/v1.0` (`:443`) | `192.168.1.13` |
+
+Multiple radios published behind a single gateway IP via **NAT port-forwarding** are also supported as long as each device has a unique `name` and distinct `(ip, port)` pair:
+
+```yaml
+defaults:
+  username: "monitoring_user"
+  password: "GlobalSecretPassword123"
+  ssl: true
+  port: 8443                            # Fleet-wide custom HTTPS port
+
+devices:
+  # Inherits ssl: true and port: 8443
+  - name: "AP-CORE-01"
+    ip: "192.168.1.10"
+
+  # Overrides port back to standard HTTPS :443
+  - name: "AP-CORE-LEGACY"
+    ip: "192.168.1.11"
+    port: 443
+
+  # Two radios behind the same NAT gateway IP on distinct forwarded ports
+  - name: "AP-REMOTE-NAT-1"
+    ip: "192.168.1.254"
+    port: 8441
+  - name: "AP-REMOTE-NAT-2"
+    ip: "192.168.1.254"
+    port: 8442
+```
+
+For multi-target `/probe` scraping and CLI diagnostics on NAT-forwarded or custom-port devices, you can target by `name`, `ip`, or `ip:port`:
+
+```bash
+# Built-in connectivity and TLS handshake verification on a custom port
+ubnt-exporter test connectivity -t 192.168.1.254:8441
+
+# Multi-target HTTP probe by ip:port (matched against CIDR rules in probe_allowed_targets)
+curl -s "http://localhost:8000/probe?target=192.168.1.254:8442"
 ```
 
 ---
