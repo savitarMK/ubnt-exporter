@@ -1,6 +1,6 @@
 ARG APP_VERSION=2.0.0
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
