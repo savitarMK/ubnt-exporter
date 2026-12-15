@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and uses explicit Prometheus release classification tags (`[CHANGE]`, `[FEATURE]`, `[ENHANCEMENT]`, `[PERF]`, `[BUGFIX]`).
 
+## [Unreleased]
+
+### Security
+
+- **`[SECURITY]` Go toolchain 1.27.4 → 1.27.5**: Fixes GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7038, GO-2026-7039, and GO-2026-7037 across `net/http`, `encoding/json`, and `mime/multipart` reported by `govulncheck`. Updated `go.mod`, `Dockerfile` builder image (`golang:1.27.5-bookworm`), CI workflows, and documentation.
+
 ## [v2.0.0] - 2026-11-11
 
 ### Changed

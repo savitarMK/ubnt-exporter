@@ -1,6 +1,6 @@
 module ubnt-exporter
 
-go 1.27.4
+go 1.27.5
 
 godebug x509negativeserial=1
 
